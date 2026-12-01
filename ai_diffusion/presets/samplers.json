@@ -4,28 +4,28 @@
         "scheduler": "karras",
         "steps": 20,
         "minimum_steps": 4,
-        "cfg": 7
+        "cfg": 7.0
     },
     "Alternative - Euler A": {
         "sampler": "euler_ancestral",
         "scheduler": "normal",
         "steps": 20,
         "minimum_steps": 4,
-        "cfg": 6
+        "cfg": 6.0
     },
     "Creative - DPM++ 2M SDE": {
         "sampler": "dpmpp_2m_sde_gpu",
         "scheduler": "karras",
         "steps": 20,
         "minimum_steps": 4,
-        "cfg": 6
+        "cfg": 6.0
     },
     "Fast - UniPC BH2": {
         "sampler": "uni_pc_bh2",
         "scheduler": "gits",
         "steps": 12,
         "minimum_steps": 4,
-        "cfg": 4
+        "cfg": 4.0
     },
     "Euler beta": {
         "sampler": "euler",
@@ -39,14 +39,14 @@
         "scheduler": "simple",
         "steps": 20,
         "minimum_steps": 3,
-        "cfg": 4
+        "cfg": 4.0
     },
     "Turbo/Lightning Merge - DPM++ SDE": {
         "sampler": "dpmpp_sde_gpu",
         "scheduler": "karras",
         "steps": 6,
         "minimum_steps": 4,
-        "cfg": 2
+        "cfg": 2.0
     },
     "Lightning Merge - Euler A Uniform": {
         "sampler": "euler_ancestral",
@@ -86,14 +86,14 @@
         "scheduler": "sgm_uniform",
         "steps": 24,
         "minimum_steps": 4,
-        "cfg": 5
+        "cfg": 5.0
     },
     "Flux - Euler simple": {
         "sampler": "euler",
         "scheduler": "simple",
         "steps": 20,
         "minimum_steps": 4,
-        "cfg": 1
+        "cfg": 1.0
     },
     "Flux - Turbo": {
         "sampler": "euler",
@@ -101,27 +101,27 @@
         "lora": "turbo",
         "steps": 8,
         "minimum_steps": 3,
-        "cfg": 1
+        "cfg": 1.0
     },
     "Flux 2 - Euler": {
         "sampler": "euler",
         "scheduler": "flux2",
         "steps": 20,
         "minimum_steps": 3,
-        "cfg": 5
+        "cfg": 5.0
     },
     "MOSS - Standard": {
         "sampler": "euler",
         "scheduler": "sgm_uniform",
         "steps": 50,
         "minimum_steps": 4,
-        "cfg": 3
+        "cfg": 3.0
     },
     "MOSS - Turbo": {
         "sampler": "euler",
         "scheduler": "simple",
         "steps": 8,
         "minimum_steps": 3,
-        "cfg": 1
+        "cfg": 1.0
     }
 }
