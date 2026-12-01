@@ -44,6 +44,12 @@ def test_same_name_same_model():
                 assert all(mf.url == of.url for mf, of in zip(m.files, o.files))
 
 
+def test_moss_architecture_detection():
+    assert Arch.from_string("moss-image") is Arch.moss
+    assert Arch.from_string("unknown", filename="moss_image_sft_int8_convrot.safetensors") is Arch.moss
+    assert Arch.moss not in (Arch.flux2_4b, Arch.flux2_9b)
+
+
 def test_resource_ids_exist():
     ids = chain(res.required_resource_ids, res.recommended_resource_ids)
     for resource_id in ids:
@@ -57,6 +63,7 @@ def test_resource_ids_exist():
             Arch.anima,
             Arch.ernie,
             Arch.krea2,
+            Arch.moss,
         ):
             continue  # no model downloads yet
         model = res.find_resource(resource_id)
