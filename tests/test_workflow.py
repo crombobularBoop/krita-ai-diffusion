@@ -8,6 +8,7 @@ import pytest
 
 from ai_diffusion.backend import workflow
 from ai_diffusion.backend.api import (
+    CheckpointInput,
     ConditioningInput,
     ControlInput,
     CustomWorkflowInput,
@@ -28,7 +29,7 @@ from ai_diffusion.backend.comfy_client import ComfyClient
 from ai_diffusion.backend.comfy_workflow import ComfyWorkflow
 from ai_diffusion.backend.resources import ControlMode, ResourceKind, resource_id
 from ai_diffusion.backend.workflow import detect_inpaint
-from ai_diffusion.files import File, FileCollection, FileLibrary, FileSource
+from ai_diffusion.files import File, FileCollection, FileFormat, FileLibrary, FileSource
 from ai_diffusion.image import Bounds, Extent, Image, ImageCollection, Mask
 from ai_diffusion.pose import Pose
 from ai_diffusion.settings import PerformanceSettings
@@ -261,6 +262,35 @@ def test_anima_lllite_control_workflow():
     assert w.root[str(model.node - 1)]["inputs"]["weights"] == "anima-lllite-anytest.safetensors"
     assert any(n["class_type"] == "ETN_control_load" for n in w.root.values())
     assert not any(n["class_type"] == "ControlNetLoader" for n in w.root.values())
+
+
+def test_moss_image_workflow():
+    w = ComfyWorkflow()
+    models = ClientModels()
+    models.checkpoints = {
+        "MOSS": CheckpointInfo(
+            "moss_image_sft_int8_convrot.safetensors", Arch.moss, FileFormat.diffusion
+        )
+    }
+    models.resources[resource_id(ResourceKind.text_encoder, Arch.all, "qwen_35_9b")] = (
+        "qwen3.5_9b_int8_convrot.safetensors"
+    )
+    models.resources[resource_id(ResourceKind.vae, Arch.moss, "default")] = (
+        "flux2-vae_small.safetensors"
+    )
+
+    checkpoint = CheckpointInput("MOSS", Arch.moss, rescale_cfg=0)
+    _model, _clip, _vae = workflow.load_checkpoint_with_lora(w, checkpoint, models)
+    w.empty_latent_image(Extent(1024, 1024), Arch.moss)
+
+    nodes = {n["class_type"]: n["inputs"] for n in w.root.values()}
+    assert nodes["UNETLoader"]["unet_name"] == "moss_image_sft_int8_convrot.safetensors"
+    assert nodes["CLIPLoader"]["clip_name"] == "qwen3.5_9b_int8_convrot.safetensors"
+    assert nodes["CLIPLoader"]["type"] == "moss_image"
+    assert nodes["VAELoader"]["vae_name"] == "flux2-vae_small.safetensors"
+    assert nodes["EmptyFlux2LatentImage"]["width"] == 1024
+    assert "EmptyLatentImage" not in nodes
+    assert "ModelSamplingSD3" not in nodes
 
 
 def test_prepare_lora():
