@@ -3,6 +3,7 @@ from itertools import chain
 
 import ai_diffusion.backend.resources as res
 from ai_diffusion.backend.resources import Arch, ModelResource
+from ai_diffusion.style import SamplerPresets, Style, Styles
 
 from .config import result_dir
 
@@ -48,6 +49,29 @@ def test_moss_architecture_detection():
     assert Arch.from_string("moss-image") is Arch.moss
     assert Arch.from_string("unknown", filename="moss_image_sft_int8_convrot.safetensors") is Arch.moss
     assert Arch.moss not in (Arch.flux2_4b, Arch.flux2_9b)
+
+
+def test_moss_builtin_style_and_sampler_presets():
+    style = Style.load(Styles.default_builtin_folder / "moss-image.json")
+    assert style is not None
+    assert style.name == "MOSS Image"
+    assert style.sampler == "MOSS - Standard"
+    assert style.live_sampler == "MOSS - Standard"
+
+    standard = SamplerPresets.instance()["MOSS - Standard"]
+    assert (standard.sampler, standard.scheduler, standard.steps, standard.cfg) == (
+        "euler",
+        "sgm_uniform",
+        50,
+        3.0,
+    )
+    turbo = SamplerPresets.instance()["MOSS - Turbo"]
+    assert (turbo.sampler, turbo.scheduler, turbo.steps, turbo.cfg) == (
+        "euler",
+        "simple",
+        8,
+        1.0,
+    )
 
 
 def test_resource_ids_exist():
