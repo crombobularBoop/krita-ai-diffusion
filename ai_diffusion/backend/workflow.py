@@ -6,6 +6,7 @@ from copy import copy
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from ..bbox_prompt import is_moss_bbox_prompt
 from ..files import FileFormat, FileLibrary
 from ..image import Bounds, Extent, Image, ImageCollection, Mask, multiple_of
 from ..localization import translate as _
@@ -327,8 +328,12 @@ class TextPrompt:
         self.text = text
         self.language = language
 
-    def prepare(self, w: ComfyWorkflow, style_prompt: str | None = None):
+    def prepare(
+        self, w: ComfyWorkflow, style_prompt: str | None = None, arch: Arch | None = None
+    ):
         text = self.text
+        if arch is Arch.moss and is_moss_bbox_prompt(text):
+            return text
         if text != "" and style_prompt is not None:
             text = merge_prompt(text, style_prompt, self.language)
         if text and self.language:
@@ -343,7 +348,7 @@ class TextPrompt:
         images: list[Output] | None = None,
     ):
         if self._output is None or self._clip != clip:
-            text = self.prepare(w, style_prompt)
+            text = self.prepare(w, style_prompt, clip.arch)
 
             if clip.arch is Arch.qwen_e and images:
                 image = w.image_stitch(images)
@@ -1569,20 +1574,28 @@ def prepare_prompts(
     layer_replace = _layer_replace.get(arch, "")
 
     cond.style = style.style_prompt
-    cond.positive = strip_prompt_comments(cond.positive)
-    cond.positive = eval_wildcards(cond.positive, seed)
-    if cond.positive != meta["prompt"]:
-        meta["prompt_eval"] = cond.positive
-    cond.positive, extra_loras = extract_loras(cond.positive, files.loras)
-    extra_loras = unique(extra_loras + loras, key=lambda l: l.name)
-    cond.positive = replace_layers(cond.positive, ref_layers, layer_replace)
-    cond.positive += _collect_lora_triggers(models.loras, files)
-    cond.positive = build_instructions(cond, arch, inpaint)
-    if cond.positive == "" and inpaint is InpaintMode.remove_object:
-        cond.positive = "background scenery"
-    meta["prompt_final"] = cond.positive
-    if cond.positive != "":
-        meta["prompt_final"] = merge_prompt(cond.positive, cond.style, cond.language)
+    extra_loras: list[LoraInput] = []
+    raw_moss_bbox = arch is Arch.moss and is_moss_bbox_prompt(cond.positive)
+    if raw_moss_bbox:
+        # MOSS BBox JSON is structured conditioning data, not prose. Preserve it
+        # verbatim: comments, wildcards, LoRA/layer parsing, instructions, style
+        # suffixes, and language translation must not rewrite JSON tokens.
+        meta["prompt_final"] = cond.positive
+    else:
+        cond.positive = strip_prompt_comments(cond.positive)
+        cond.positive = eval_wildcards(cond.positive, seed)
+        if cond.positive != meta["prompt"]:
+            meta["prompt_eval"] = cond.positive
+        cond.positive, extra_loras = extract_loras(cond.positive, files.loras)
+        extra_loras = unique(extra_loras + loras, key=lambda l: l.name)
+        cond.positive = replace_layers(cond.positive, ref_layers, layer_replace)
+        cond.positive += _collect_lora_triggers(models.loras, files)
+        cond.positive = build_instructions(cond, arch, inpaint)
+        if cond.positive == "" and inpaint is InpaintMode.remove_object:
+            cond.positive = "background scenery"
+        meta["prompt_final"] = cond.positive
+        if cond.positive != "":
+            meta["prompt_final"] = merge_prompt(cond.positive, cond.style, cond.language)
 
     cfg = style.live_cfg_scale if is_live else style.cfg_scale
     if math.isclose(cfg, 1.0):

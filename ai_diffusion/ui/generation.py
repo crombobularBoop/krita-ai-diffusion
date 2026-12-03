@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 from PyQt6.QtCore import (
+    QByteArray,
     QMetaObject,
     QPoint,
     Qt,
@@ -16,6 +17,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QMenu,
+    QMessageBox,
     QProgressBar,
     QScrollArea,
     QToolButton,
@@ -24,13 +26,17 @@ from PyQt6.QtWidgets import (
 )
 
 from ..backend.workflow import InpaintMode
+from ..bbox_prompt import empty_state, parse_prompt
 from ..localization import translate as _
 from ..model.jobs import JobKind
 from ..model.model import DocumentModel, MaskSource, ProgressKind
 from ..model.properties import Bind, Binding, bind
 from ..model.root import root
-from ..util import is_one
+from ..style import Arch
+from ..util import is_one, user_data_dir
+from ..util import client_logger as log
 from . import theme
+from .bbox_prompt import BBoxPromptEditor
 from .context import ContextWidget
 from .control import ControlListWidget
 from .history import PreviewReel
@@ -94,6 +100,8 @@ class GenerationWidget(QWidget):
         super().__init__()
         self._model: DocumentModel = root.active_model
         self._model_bindings: list[QMetaObject.Connection | Binding] = []
+        self._bbox_editor: BBoxPromptEditor | None = None
+        self._bbox_document_id: str | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 2, 0)
@@ -174,10 +182,16 @@ class GenerationWidget(QWidget):
             "region-add", _("Add Region"), self.mode_area
         )
         self.add_region_button.setAutoRaise(True)
+        self.bbox_prompt_button = QToolButton(self.mode_area)
+        self.bbox_prompt_button.setAutoRaise(True)
+        self.bbox_prompt_button.setText("BBox")
+        self.bbox_prompt_button.setToolTip(_("Open the MOSS JSON / bounding-box prompt editor"))
+        self.bbox_prompt_button.setVisible(False)
         header.addWidget(self.mode_button)
         header.addWidget(self.mode_menu_button)
         header.addStretch()
         header.addWidget(self.add_region_button)
+        header.addWidget(self.bbox_prompt_button)
 
         settings_area = QScrollArea(self)
         settings_area.setWidgetResizable(True)
@@ -207,6 +221,11 @@ class GenerationWidget(QWidget):
     @model.setter
     def model(self, model: DocumentModel):
         if self._model != model:
+            if self._bbox_editor is not None:
+                self._bbox_editor.close()
+                self._bbox_editor.deleteLater()
+                self._bbox_editor = None
+                self._bbox_document_id = None
             Binding.disconnect_all(self._model_bindings)
             self._model = model
             self._model_bindings = [
@@ -224,6 +243,7 @@ class GenerationWidget(QWidget):
                 model.edit_mode_changed.connect(self.update_generate_options),
                 model.live.is_active_changed.connect(self.update_live),
                 self.add_region_button.clicked.connect(self.add_region),
+                self.bbox_prompt_button.clicked.connect(self.open_bbox_editor),
                 self.region_prompt.activated.connect(model.generate),
                 self.generate_button.clicked.connect(model.generate),
                 self.generate_button.ctrl_clicked.connect(model.generate_replace),
@@ -300,7 +320,115 @@ class GenerationWidget(QWidget):
     def add_region(self):
         self.model.regions.create_region_group()
 
+    def open_bbox_editor(self):
+        if not self.model.has_document or self.model.arch is not Arch.moss:
+            return
+        document = self.model.document
+        document_id = getattr(document, "id", id(document))
+        extent = document.extent
+        editor_size_changed = self._bbox_editor is not None and (
+            self._bbox_editor.width_px != extent.width
+            or self._bbox_editor.height_px != extent.height
+        )
+        if (
+            self._bbox_editor is not None
+            and (self._bbox_document_id != document_id or editor_size_changed)
+        ):
+            self._bbox_editor.close()
+            self._bbox_editor.deleteLater()
+            self._bbox_editor = None
+            self._bbox_document_id = None
+
+        if self._bbox_editor is None:
+            state = empty_state(extent.width, extent.height)
+            annotation = document.find_annotation("moss_bbox_prompt")
+            if annotation:
+                try:
+                    import json
+                    state = json.loads(bytes(annotation.data()).decode("utf-8"))
+                except (TypeError, ValueError, UnicodeDecodeError):
+                    pass
+            else:
+                state = parse_prompt(
+                    self.model.regions.positive, extent.width, extent.height
+                ) or state
+            try:
+                background = document.get_image().to_pixmap().toImage()
+            except Exception:
+                background = None
+            self._bbox_editor = BBoxPromptEditor(
+                self, state, extent.width, extent.height, user_data_dir, background
+            )
+            self._bbox_document_id = document_id
+            self._bbox_editor.state_changed.connect(
+                lambda state, target=document: self._save_bbox_state(target, state)
+            )
+            self._bbox_editor.send_to_prompt.connect(
+                lambda prompt, target=document: self._send_bbox_to_prompt(target, prompt)
+            )
+            self._bbox_editor.refresh_document_image.connect(
+                lambda target=document: self._refresh_bbox_background(target)
+            )
+
+        self._bbox_editor.show()
+        self._bbox_editor.raise_()
+        self._bbox_editor.activateWindow()
+
+    def _refresh_bbox_background(self, document):
+        if (
+            not self.model.has_document
+            or self.model.arch is not Arch.moss
+            or self.model.document != document
+            or self._bbox_editor is None
+        ):
+            return
+        try:
+            image = document.get_image().to_pixmap().toImage()
+            self._bbox_editor.set_document_background(image)
+        except Exception as e:
+            log.warning(f"Failed to refresh MOSS BBox background: {e}")
+
+    def _save_bbox_state(self, document, state: dict):
+        import json
+        payload = json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
+        document.annotate("moss_bbox_prompt", QByteArray(payload))
+
+    def _send_bbox_to_prompt(self, source_document, prompt: str):
+        if (
+            not self.model.has_document
+            or self.model.arch is not Arch.moss
+            or self.model.document != source_document
+        ):
+            QMessageBox.warning(
+                self,
+                _("MOSS BBox prompt"),
+                _("Switch back to the document associated with this BBox editor before sending."),
+            )
+            return
+        extent = source_document.extent
+        if self._bbox_editor is not None and (
+            self._bbox_editor.width_px != extent.width
+            or self._bbox_editor.height_px != extent.height
+        ):
+            QMessageBox.warning(
+                self,
+                _("MOSS BBox prompt"),
+                _("The document size changed. Reopen the BBox editor to rescale its boxes."),
+            )
+            return
+        # A BBox scene is a whole-image MOSS prompt. Always target the root/global
+        # prompt rather than whichever Krita layer region happens to be selected.
+        self.model.regions.active = None
+        self.model.regions.positive = prompt
+
     def update_generate_options(self):
+        is_moss = self.model.has_document and self.model.arch is Arch.moss
+        self.bbox_prompt_button.setVisible(is_moss)
+        if not is_moss and self._bbox_editor is not None:
+            self._bbox_editor.close()
+            self._bbox_editor.deleteLater()
+            self._bbox_editor = None
+            self._bbox_document_id = None
         if not self.model.has_document:
             return
 
