@@ -77,6 +77,39 @@ def test_prompt_parse_and_validation_round_trip():
     assert restored["items"][0]["bbox"] == [-80, -100, 80, 100]
 
 
+def test_palette_arrays_survive_prompt_round_trip_and_box_templates():
+    from ai_diffusion.bbox_prompt import apply_box_template, make_box_template
+
+    palette = ["#fa2953", "#edbe67", "#25e9f3"]
+    state = empty_state(1200, 800)
+    state["summary"]["caption"] = "At a beach"
+    state["items"] = [
+        {
+            "label": "object",
+            "caption": "beach sand",
+            "palette": palette,
+            "bbox": [370, -600, 836, 628],
+        }
+    ]
+
+    prompt = build_prompt(state)
+    data = json.loads(prompt)
+    assert data["items"][0]["palette"] == palette
+
+    restored = parse_prompt(prompt, 1200, 800)
+    assert restored is not None
+    assert restored["items"][0]["palette"] == palette
+
+    template = make_box_template(state["items"][0], 1200, 800)
+    assert template["palette"] == palette
+    applied = apply_box_template(None, template, 1200, 800)
+    assert applied["palette"] == palette
+
+    # An empty palette is omitted rather than serialised as an empty field.
+    restored["items"][0]["palette"] = []
+    assert "palette" not in json.loads(build_prompt(restored))["items"][0]
+
+
 def test_prompt_validator_rejects_non_moss_and_invalid_boxes():
     assert not is_moss_bbox_prompt("a normal text prompt")
     assert not is_moss_bbox_prompt(json.dumps({
@@ -88,6 +121,16 @@ def test_prompt_validator_rejects_non_moss_and_invalid_boxes():
     assert not is_moss_bbox_prompt(json.dumps({
         "summary": {"caption": "x"},
         "items": [{"label": "object", "caption": "x", "bbox": [1, 2, 3]}],
+        "bbox_coord_space": "abs_centralized",
+        "bbox_format": "yxyx",
+    }))
+
+    assert not is_moss_bbox_prompt(json.dumps({
+        "summary": {"caption": "x"},
+        "items": [{
+            "label": "object", "caption": "x", "bbox": [1, 2, 3, 4],
+            "palette": ["#fa2953", 42],
+        }],
         "bbox_coord_space": "abs_centralized",
         "bbox_format": "yxyx",
     }))
