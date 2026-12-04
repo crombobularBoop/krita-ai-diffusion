@@ -10,20 +10,23 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QIcon,
     QImage,
     QImageReader,
     QKeySequence,
     QPainter,
     QPen,
+    QPixmap,
     QShortcut,
 )
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -32,6 +35,8 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListView,
+    QListWidget,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
@@ -242,14 +247,46 @@ class BBoxCanvas(QWidget):
             if not item.get("visible", True):
                 continue
             rect = self._rect_for_bbox(item["bbox"])
-            color = QColor(type_outline_color(item.get("label", "object")))
+            palette_colors = [
+                QColor(value) for value in item.get("palette", [])
+                if QColor(value).isValid()
+            ]
+            # The first MOSS palette colour controls the BBox itself. Without a
+            # palette, retain the editor's existing type-specific outline colour.
+            color = (
+                palette_colors[0]
+                if palette_colors
+                else QColor(type_outline_color(item.get("label", "object")))
+            )
             selected = index in self.selection
             pen = QPen(color, 2.4 if selected else 1.5)
             if item.get("locked", False):
                 pen.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(pen)
-            painter.setBrush(QColor(color.red(), color.green(), color.blue(), 24))
+            painter.setBrush(QColor(color.red(), color.green(), color.blue(), 36))
             painter.drawRect(rect)
+
+            # Show the ordered palette as an inset band along the top edge.
+            # Segment one is the primary colour; later segments are secondary
+            # palette hints. The band is only an editor visualisation.
+            band_width = max(0.0, rect.width() - 2.0)
+            band_height = min(rect.height(), 7.0)
+            if palette_colors and band_width > 0 and band_height > 0:
+                band_left = rect.left() + 1.0
+                band_top = rect.top() + 1.0
+                segment_width = band_width / len(palette_colors)
+                for palette_index, palette_color in enumerate(palette_colors):
+                    segment_left = band_left + palette_index * segment_width
+                    segment_right = (
+                        band_left + band_width
+                        if palette_index == len(palette_colors) - 1
+                        else band_left + (palette_index + 1) * segment_width
+                    )
+                    painter.fillRect(
+                        QRectF(segment_left, band_top,
+                               segment_right - segment_left, band_height),
+                        palette_color,
+                    )
 
             caption = item.get("caption", "")
             title = f"{index + 1}. {item.get('label', 'object')}"
@@ -742,6 +779,37 @@ class BBoxPromptEditor(QDialog):
         self.caption.setMaximumHeight(105)
         self.tags = QLineEdit(self.fields)
         self.tags.setPlaceholderText("comma, separated, tags")
+
+        palette_container = QWidget(self.fields)
+        palette_layout = QVBoxLayout(palette_container)
+        palette_layout.setContentsMargins(0, 0, 0, 0)
+        palette_layout.setSpacing(3)
+        self.palette_list = QListWidget(palette_container)
+        self.palette_list.setFlow(QListView.Flow.LeftToRight)
+        self.palette_list.setWrapping(True)
+        self.palette_list.setResizeMode(QListView.ResizeMode.Adjust)
+        self.palette_list.setMovement(QListView.Movement.Static)
+        self.palette_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.palette_list.setIconSize(QSize(20, 20))
+        self.palette_list.setSpacing(4)
+        self.palette_list.setFixedHeight(52)
+        self.palette_list.setToolTip(
+            "The first colour controls the BBox. All colours appear in its top band."
+        )
+        palette_layout.addWidget(self.palette_list)
+        palette_buttons = QHBoxLayout()
+        self.palette_add = QPushButton("Add colour…", palette_container)
+        self.palette_edit = QPushButton("Edit", palette_container)
+        self.palette_remove = QPushButton("Remove", palette_container)
+        self.palette_primary = QPushButton("Make primary", palette_container)
+        palette_buttons.addWidget(self.palette_add)
+        palette_buttons.addWidget(self.palette_edit)
+        palette_buttons.addWidget(self.palette_remove)
+        palette_buttons.addWidget(self.palette_primary)
+        palette_layout.addLayout(palette_buttons)
+
         self.text_render_label = QLabel("Text to render", self.fields)
         self.text_render = CommitTextEdit(self.fields)
         self.text_render.setPlaceholderText("Exact text to render")
@@ -749,6 +817,7 @@ class BBoxPromptEditor(QDialog):
         form.addRow("Type", self.type_select)
         form.addRow("Prompt", self.caption)
         form.addRow("Tags", self.tags)
+        form.addRow("Palette colours", palette_container)
         form.addRow(self.text_render_label, self.text_render)
         details_layout.addWidget(self.fields)
 
@@ -821,6 +890,14 @@ class BBoxPromptEditor(QDialog):
         self.caption.focus_lost.connect(self._finish_field_change)
         self.text_render.focus_lost.connect(self._finish_field_change)
         self.tags.editingFinished.connect(self._finish_field_change)
+        self.palette_list.currentRowChanged.connect(self._palette_selection_changed)
+        self.palette_list.itemDoubleClicked.connect(
+            lambda _item: self.edit_palette_color()
+        )
+        self.palette_add.clicked.connect(self.add_palette_color)
+        self.palette_edit.clicked.connect(self.edit_palette_color)
+        self.palette_remove.clicked.connect(self.remove_palette_color)
+        self.palette_primary.clicked.connect(self.make_palette_color_primary)
         self.listing.itemSelectionChanged.connect(self._list_selection_changed)
         self.listing.customContextMenuRequested.connect(self.show_list_context_menu)
         self.type_select.currentTextChanged.connect(self._type_changed)
@@ -1117,9 +1194,44 @@ class BBoxPromptEditor(QDialog):
         self._sync_list_selection(self.canvas.selection)
         self._syncing = False
 
+    def _palette_selection_changed(self, *_):
+        self._update_palette_buttons()
+
+    def _update_palette_buttons(self):
+        editable = getattr(self, "_palette_editable", False)
+        row = self.palette_list.currentRow()
+        has_selection = 0 <= row < self.palette_list.count()
+        self.palette_list.setEnabled(editable)
+        self.palette_add.setEnabled(editable)
+        self.palette_edit.setEnabled(editable and has_selection)
+        self.palette_remove.setEnabled(editable and has_selection)
+        self.palette_primary.setEnabled(editable and has_selection and row > 0)
+
+    def _refresh_palette_controls(self, item):
+        self.palette_list.clear()
+        palette = item.get("palette", []) if item is not None else []
+        for index, value in enumerate(palette):
+            color = QColor(value)
+            title = value.upper() if color.isValid() else value
+            entry = QListWidgetItem(title)
+            if color.isValid():
+                swatch = QPixmap(20, 20)
+                swatch.fill(color)
+                entry.setIcon(QIcon(swatch))
+            entry.setToolTip(
+                f"{'Primary BBox colour' if index == 0 else 'Additional palette colour'}: {value}"
+            )
+            entry.setData(Qt.ItemDataRole.UserRole, index)
+            self.palette_list.addItem(entry)
+        self._update_palette_buttons()
+
     def refresh_selection_fields(self):
         item = self._primary_item()
         enabled = item is not None
+        single_selection = len(self.canvas.selection) == 1
+        self._palette_editable = (
+            enabled and single_selection and not item.get("locked", False)
+        ) if item is not None else False
         for widget in (self.type_select, self.caption, self.tags,
                        self.visible, self.locked):
             widget.setEnabled(enabled)
@@ -1154,7 +1266,9 @@ class BBoxPromptEditor(QDialog):
             self.visible.setChecked(bool(item.get("visible", True)))
             self.included.setChecked(bool(item.get("include_in_prompt", True)))
             self.locked.setChecked(bool(item.get("locked", False)))
+        self._refresh_palette_controls(item)
         self._syncing = False
+        self._update_palette_buttons()
 
     def _update_template_buttons(self, *_):
         has_template = self.template_select.currentText() in self.box_templates
@@ -1214,6 +1328,101 @@ class BBoxPromptEditor(QDialog):
         self._start_field_change()
         item["tags"] = [part.strip() for part in value.split(",") if part.strip()]
         self._field_timer.start()
+
+    def _pick_palette_color(self, initial: QColor, title: str) -> QColor | None:
+        if not initial.isValid():
+            initial = QColor("#ffffff")
+        dialog = QColorDialog(initial, self)
+        dialog.setWindowTitle(title)
+        dialog.setOption(QColorDialog.ColorDialogOption.ShowAlphaChannel, False)
+        # Use Qt's own picker so a colour wheel is available consistently.
+        dialog.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        color = dialog.currentColor()
+        return color if color.isValid() else None
+
+    def _palette_target(self):
+        item = self._primary_item()
+        if (
+            item is None
+            or len(self.canvas.selection) != 1
+            or item.get("locked", False)
+        ):
+            return None
+        return item
+
+    def add_palette_color(self):
+        self._finish_field_change()
+        item = self._palette_target()
+        if item is None:
+            return
+        palette = list(item.get("palette", []))
+        initial = QColor(palette[-1]) if palette else QColor(
+            type_outline_color(item.get("label", "object"))
+        )
+        color = self._pick_palette_color(initial, "Add palette colour")
+        if color is None:
+            return
+        before = copy.deepcopy(self.state)
+        palette.append(color.name())
+        item["palette"] = palette
+        self._commit(before)
+        self.palette_list.setCurrentRow(len(palette) - 1)
+
+    def edit_palette_color(self):
+        self._finish_field_change()
+        item = self._palette_target()
+        if item is None:
+            return
+        palette = list(item.get("palette", []))
+        row = self.palette_list.currentRow()
+        if row < 0 or row >= len(palette):
+            return
+        color = self._pick_palette_color(
+            QColor(palette[row]), "Edit palette colour"
+        )
+        if color is None:
+            return
+        before = copy.deepcopy(self.state)
+        palette[row] = color.name()
+        item["palette"] = palette
+        self._commit(before)
+        self.palette_list.setCurrentRow(row)
+
+    def remove_palette_color(self):
+        self._finish_field_change()
+        item = self._palette_target()
+        if item is None:
+            return
+        palette = list(item.get("palette", []))
+        row = self.palette_list.currentRow()
+        if row < 0 or row >= len(palette):
+            return
+        before = copy.deepcopy(self.state)
+        palette.pop(row)
+        if palette:
+            item["palette"] = palette
+        else:
+            item.pop("palette", None)
+        self._commit(before)
+        if palette:
+            self.palette_list.setCurrentRow(min(row, len(palette) - 1))
+
+    def make_palette_color_primary(self):
+        self._finish_field_change()
+        item = self._palette_target()
+        if item is None:
+            return
+        palette = list(item.get("palette", []))
+        row = self.palette_list.currentRow()
+        if row <= 0 or row >= len(palette):
+            return
+        before = copy.deepcopy(self.state)
+        palette.insert(0, palette.pop(row))
+        item["palette"] = palette
+        self._commit(before)
+        self.palette_list.setCurrentRow(0)
 
     def _text_changed(self):
         if self._syncing:
