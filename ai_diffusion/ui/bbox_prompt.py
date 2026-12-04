@@ -786,7 +786,7 @@ class BBoxPromptEditor(QDialog):
         palette_layout.setSpacing(3)
         self.palette_list = QListWidget(palette_container)
         self.palette_list.setFlow(QListView.Flow.LeftToRight)
-        self.palette_list.setWrapping(True)
+        self.palette_list.setWrapping(False)
         self.palette_list.setResizeMode(QListView.ResizeMode.Adjust)
         self.palette_list.setMovement(QListView.Movement.Static)
         self.palette_list.setSelectionMode(
@@ -1229,9 +1229,7 @@ class BBoxPromptEditor(QDialog):
         item = self._primary_item()
         enabled = item is not None
         single_selection = len(self.canvas.selection) == 1
-        self._palette_editable = (
-            enabled and single_selection and not item.get("locked", False)
-        ) if item is not None else False
+        self._palette_editable = enabled and single_selection
         for widget in (self.type_select, self.caption, self.tags,
                        self.visible, self.locked):
             widget.setEnabled(enabled)
@@ -1347,7 +1345,6 @@ class BBoxPromptEditor(QDialog):
         if (
             item is None
             or len(self.canvas.selection) != 1
-            or item.get("locked", False)
         ):
             return None
         return item
