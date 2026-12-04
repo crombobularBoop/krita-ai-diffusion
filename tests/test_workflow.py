@@ -184,6 +184,55 @@ def test_prepare_lora():
     assert LoraInput("x/FRACTAL.safetensors", 0.55) in result.loras
 
 
+def test_prepare_moss_bbox_loras():
+    models = ClientModels()
+    models.checkpoints = {"MOSS.safetensors": CheckpointInfo("MOSS.safetensors", Arch.moss)}
+    models.loras = ["DETAIL.safetensors"]
+
+    files = FileLibrary(FileCollection(), FileCollection())
+    style = Style(Path("default.json"))
+    style.checkpoints = ["MOSS.safetensors"]
+    style.architecture = Arch.moss
+
+    prompt = (
+        '{"summary":{"caption":"at a beach"},"items":[{"label":"object",'
+        '"caption":"beach sand","bbox":[370,-600,836,628]}],'
+        '"bbox_coord_space":"abs_centralized","bbox_format":"yxyx"}'
+    )
+    cond = ConditioningInput(prompt)
+    additional_lora = LoraInput("DETAIL.safetensors", 0.75)
+    disabled_lora = LoraInput("DISABLED.safetensors", 0.0)
+
+    prepared = workflow.prepare_prompts(
+        cond,
+        style,
+        seed=1,
+        arch=Arch.moss,
+        files=files,
+        loras=[additional_lora, disabled_lora],
+    )
+
+    # The structured prompt must remain byte-for-byte unchanged, while
+    # document-level LoRAs still travel through PreparedPrompt into the workflow.
+    assert prepared.conditioning.positive == prompt
+    assert prepared.loras == [additional_lora]
+
+    job = workflow.prepare(
+        WorkflowKind.generate,
+        Extent(512, 512),
+        prepared.conditioning,
+        style,
+        seed=1,
+        models=models,
+        files=files,
+        perf=default_perf,
+        loras=prepared.loras,
+    )
+    assert job.models is not None
+    assert additional_lora in job.models.loras
+    assert disabled_lora not in job.models.loras
+
+
 def test_prepare_negative():
     files = FileLibrary(FileCollection(), FileCollection())
     style = Style(Path("default.json"))

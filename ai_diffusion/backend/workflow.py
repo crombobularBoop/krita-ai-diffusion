@@ -1581,6 +1581,9 @@ def prepare_prompts(
         # verbatim: comments, wildcards, LoRA/layer parsing, instructions, style
         # suffixes, and language translation must not rewrite JSON tokens.
         meta["prompt_final"] = cond.positive
+        # Document-level LoRAs are independent of prompt parsing and must still
+        # be forwarded to the workflow when the prompt is raw MOSS JSON.
+        extra_loras = unique(loras, key=lambda l: l.name)
     else:
         cond.positive = strip_prompt_comments(cond.positive)
         cond.positive = eval_wildcards(cond.positive, seed)
