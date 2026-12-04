@@ -14,7 +14,6 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QFont,
-    QFontDatabase,
     QImage,
     QImageReader,
     QKeySequence,
@@ -56,7 +55,6 @@ from ..bbox_prompt import (
     bbox_offset,
     bbox_to_canvas_edges,
     build_prompt,
-    choose_emoji_font_family,
     load_box_templates,
     load_presets,
     load_ui_preferences,
@@ -653,12 +651,6 @@ class BBoxPromptEditor(QDialog):
         elif not self._document_background.isNull():
             self.canvas.set_background(self._document_background)
         self._apply_preferences()
-        emoji_family = choose_emoji_font_family(QFontDatabase.families())
-        if emoji_family:
-            for field in (self.summary, self.caption, self.tags, self.text_render):
-                font = field.font()
-                font.setFamily(emoji_family)
-                field.setFont(font)
         self.refresh_all()
 
         self._shortcuts = []
