@@ -8,7 +8,6 @@ from PyQt6.QtGui import (
     QColor,
     QCursor,
     QDesktopServices,
-    QFontDatabase,
     QFontMetrics,
     QGuiApplication,
     QPainter,
@@ -1135,7 +1134,6 @@ class AboutSettings(SettingsTab):
         text = QTextEdit(window)
         text.setReadOnly(True)
         text.setText(diagnostics)
-        text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.SmallestReadableFont))
         if clipboard is not None:
             msg = _("System information has been copied to the clipboard.")
             layout.addWidget(QLabel("✔️ " + msg))
