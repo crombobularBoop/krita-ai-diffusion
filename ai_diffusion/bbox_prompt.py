@@ -100,6 +100,13 @@ def _normalise_item(item: dict, width: int, height: int) -> dict:
         tags = [x.strip() for x in tags.split(",") if x.strip()]
     if not isinstance(tags, list):
         tags = []
+    palette = item.get("palette", [])
+    if isinstance(palette, str):
+        palette = [palette]
+    if not isinstance(palette, list):
+        palette = []
+    palette = [value.strip() for value in palette
+               if isinstance(value, str) and value.strip()]
     out = {"label": label, "caption": str(item.get("caption", "")),
            "tags": [str(x).strip() for x in tags if str(x).strip()],
            "bbox": bbox,
@@ -107,6 +114,8 @@ def _normalise_item(item: dict, width: int, height: int) -> dict:
            "locked": bool(item.get("locked", False)),
            "visible": bool(item.get("visible", True)),
            "include_in_prompt": bool(item.get("include_in_prompt", True))}
+    if palette:
+        out["palette"] = palette
     if label == "text":
         out["text"] = str(item.get("text", ""))
     return out
@@ -156,6 +165,8 @@ def build_prompt(state: dict, width: int | None = None, height: int | None = Non
         row = {"label": item["label"], "caption": item["caption"]}
         if item["tags"]:
             row["tags"] = list(item["tags"])
+        if item.get("palette"):
+            row["palette"] = list(item["palette"])
         if item["label"] == "text":
             row["text"] = item.get("text", "")
         row["bbox"] = list(item["bbox"])
@@ -229,6 +240,8 @@ def make_box_template(item: dict, width: int, height: int) -> dict:
     result = {"label": clean["label"], "caption": clean["caption"], "tags": list(clean["tags"]),
               "size_ratio": [max(0.01, (right - left) / width), max(0.01, (bottom - top) / height)],
               "include_in_prompt": clean["include_in_prompt"]}
+    if clean.get("palette"):
+        result["palette"] = list(clean["palette"])
     if clean["label"] == "text":
         result["text"] = clean.get("text", "")
     return result
@@ -256,6 +269,7 @@ def apply_box_template(item: dict | None, template: dict, width: int, height: in
             "bbox": bbox, "locked": False if item is None else bool(item.get("locked", False)),
             "visible": True if item is None else bool(item.get("visible", True)),
             "include_in_prompt": bool(template.get("include_in_prompt", True)),
+            **({"palette": list(source["palette"])} if source.get("palette") else {}),
             **({"text": source.get("text", "")} if source["label"] == "text" else {})}
 
 
@@ -537,6 +551,11 @@ def is_moss_bbox_prompt(prompt: str) -> bool:
         except (TypeError, ValueError, OverflowError):
             return False
         if "tags" in item and not isinstance(item["tags"], list):
+            return False
+        if "palette" in item and (
+            not isinstance(item["palette"], list)
+            or not all(isinstance(value, str) for value in item["palette"])
+        ):
             return False
         if item.get("label") == "text" and not isinstance(item.get("text", ""), str):
             return False
