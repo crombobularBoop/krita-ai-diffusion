@@ -653,7 +653,7 @@ class BBoxPromptEditor(QDialog):
         elif not self._document_background.isNull():
             self.canvas.set_background(self._document_background)
         self._apply_preferences()
-        emoji_family = choose_emoji_font_family(QFontDatabase().families())
+        emoji_family = choose_emoji_font_family(QFontDatabase.families())
         if emoji_family:
             for field in (self.summary, self.caption, self.tags, self.text_render):
                 font = field.font()
